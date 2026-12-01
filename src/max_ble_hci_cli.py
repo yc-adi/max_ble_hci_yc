@@ -270,13 +270,6 @@ def _init_cli():
     )
 
     parser.add_argument(
-        "--stop-bits",
-        type=int,
-        default=1,
-        help="Number of stop bits. Default: 1",
-    )
-
-    parser.add_argument(
         "-i",
         "--id-tag",
         dest="idtag",
