@@ -5,3 +5,5 @@ src/debugging.py
 docs/build
 .venv/
 *_debug_tools/
+*.csv
+*.sal
