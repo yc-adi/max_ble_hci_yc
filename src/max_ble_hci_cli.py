@@ -1809,6 +1809,7 @@ Default: {hex(DEFAULT_CE_LEN)}""",
     def _hds_em_rd(args):
         cmd_str = utils.build_hds_em_rd_cmd_str(args.addr, args.bits)   # generate the HCI command string
         ret = hci.write_command_raw(bytes.fromhex(cmd_str))
+        utils.check_adi_dbg_evt(ret, "hds-em")
         res = utils.parse_hds_em_rd_cmd_res(ret.evt_params, args.bits)  # parse the response
         data_str = ' '.join([f'{byte:02X}' for byte in res['data']])    # get the data string
         logger.info(f'Reading from address 0x{args.addr:04X} with {args.bits} bits: {data_str}')
@@ -1822,6 +1823,7 @@ Default: {hex(DEFAULT_CE_LEN)}""",
             print(f"Write 0x{args.data} to address 0x{args.addr:04X} with {args.bits} bits")
             cmd_str = utils.build_hds_em_wr_cmd_str(args.addr, args.bits, args.data)
             ret = hci.write_command_raw(bytes.fromhex(cmd_str))
+            utils.check_adi_dbg_evt(ret, "hds-em")
             
             # read back to verify
             _hds_em_rd(args)
@@ -1867,6 +1869,7 @@ Default: {hex(DEFAULT_CE_LEN)}""",
     def _hds_reg_rd(args):
         cmd_str = utils.build_hds_reg_rd_cmd_str(args.addr, args.bits)   # generate the HCI command string
         ret = hci.write_command_raw(bytes.fromhex(cmd_str))
+        utils.check_adi_dbg_evt(ret, "hds-reg")
         res = utils.parse_hds_reg_rd_cmd_res(ret.evt_params, args.bits)  # parse the response
         data_str = ' '.join([f'{byte:02X}' for byte in res['data']])     # get the data string
         logger.info(f'Reading from address 0x{args.addr:04X} with {args.bits} bits: {data_str} (little-endian)')
@@ -1880,6 +1883,7 @@ Default: {hex(DEFAULT_CE_LEN)}""",
             print(f"Write 0x{args.data:08X} to address 0x{args.addr:04X} with {args.bits} bits")
             cmd_str = utils.build_hds_reg_wr_cmd_str(args.addr, args.bits, args.data)
             ret = hci.write_command_raw(bytes.fromhex(cmd_str))
+            utils.check_adi_dbg_evt(ret, "hds-reg")
             
             # read back to verify
             _hds_reg_rd(args)
@@ -1956,7 +1960,7 @@ Default: {hex(DEFAULT_CE_LEN)}""",
             args = terminal.parse_args(command_str.split())
             try:
                 args.func(args)
-            except AttributeError as err:
+            except (AttributeError, RuntimeError) as err:
                 logger.error(str(err))
                 continue
 

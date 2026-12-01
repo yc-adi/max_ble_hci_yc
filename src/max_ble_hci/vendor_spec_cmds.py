@@ -80,7 +80,8 @@ from .packet_defs import OCF, OGF
 from .utils import (
     address_str2int, to_le_nbyte_list, build_hds_em_rd_cmd_str, 
     build_hds_em_wr_cmd_str, parse_hds_em_rd_cmd_res,
-    build_hds_reg_rd_cmd_str, build_hds_reg_wr_cmd_str, parse_hds_reg_rd_cmd_res
+    build_hds_reg_rd_cmd_str, build_hds_reg_wr_cmd_str, parse_hds_reg_rd_cmd_res,
+    check_adi_dbg_evt
 )
 
 
@@ -1968,6 +1969,7 @@ class VendorSpecificCmds:
             cmd_str = build_hds_em_rd_cmd_str(addr, bits)
         
         ret = self.port.send_command_raw(bytes.fromhex(cmd_str))
+        check_adi_dbg_evt(ret, "hds-em")
         
         if not write:
             res = parse_hds_em_rd_cmd_res(ret.evt_params, bits)
@@ -1982,6 +1984,7 @@ class VendorSpecificCmds:
             cmd_str = build_hds_reg_rd_cmd_str(addr, bits)
         
         ret = self.port.send_command_raw(bytes.fromhex(cmd_str))
+        check_adi_dbg_evt(ret, "hds-reg")
         
         if not write:
             res = parse_hds_reg_rd_cmd_res(ret.evt_params, bits)

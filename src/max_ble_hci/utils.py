@@ -297,6 +297,25 @@ def unsigned_to_signed(unsigned_value: int, bit_length: int) -> int:
     return signed_value
 
 
+def check_adi_dbg_evt(evt, name: str = "ADI debug command") -> None:
+    """Raise RuntimeError if the board rejected the ADI debug command (0xFC80).
+
+    A controller without the command answers with a Command Status event
+    (0x0F) carrying a non-zero status, e.g. 0x01 Unknown HCI Command.
+    """
+    evt_code = getattr(evt.evt_code, "value", evt.evt_code)
+    if evt_code != 0x0F:
+        return
+    status = int(getattr(evt.status, "value", evt.status))
+    if status == 0:
+        return
+    status_name = getattr(evt.status, "name", f"0x{status:02X}")
+    msg = f"{name} rejected by the board: status 0x{status:02X} ({status_name})"
+    if status == 0x01:
+        msg += ". The controller firmware does not implement opcode 0xFC80."
+    raise RuntimeError(msg)
+
+
 def build_hds_em_rd_cmd_str(addr: int, bits: int) -> str:
     """Build hds-em read command string
 

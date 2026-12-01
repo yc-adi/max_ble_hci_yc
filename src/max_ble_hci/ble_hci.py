@@ -556,6 +556,7 @@ class BleHci(BleStandardCmds, VendorSpecificCmds):
             cmd_str = utils.build_hds_em_rd_cmd_str(addr, bits)
         
         ret = self.write_command_raw(bytes.fromhex(cmd_str))
+        utils.check_adi_dbg_evt(ret, "hds-em")
         
         if not write:
             res = utils.parse_hds_em_rd_cmd_res(ret.evt_params, bits)
