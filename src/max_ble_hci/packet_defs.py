@@ -742,11 +742,15 @@ class VendorSpecificOCF(Enum):
     BT_RX_TEST = 0x70
     """Bluetooth Classic receiver test"""
     
+
     BT_TX_TEST = 0x71
     """Bluetooth Classic transmitter test"""
 
     BT_TEST_END = 0x72
     """Bluetooth Classic test end"""
+
+    HDS_EM = 0xFC80
+    """HDS EM command."""
 
 
 @dataclass
