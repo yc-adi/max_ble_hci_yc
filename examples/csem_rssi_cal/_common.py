@@ -91,12 +91,16 @@ def int_list(text):
     return [int(item, 0) for item in text.split(",") if item.strip()]
 
 
-def make_parser(description):
-    """Parser with the options every experiment script has."""
+def make_parser(description, with_tx=True):
+    """Parser with the options every experiment script has.
+
+    with_tx = False leaves out --tx-port (scripts that use the CMW as the source).
+    """
     parser = argparse.ArgumentParser(
         description=description, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--tx-port", default=DEFAULT_TX_PORT, help="brd1 (TX) serial port")
+    if with_tx:
+        parser.add_argument("--tx-port", default=DEFAULT_TX_PORT, help="brd1 (TX) serial port")
     parser.add_argument("--rx-port", default=DEFAULT_RX_PORT, help="brd2 (RX) serial port")
     parser.add_argument("-b", "--baud", type=int, default=921600, help="Baud rate")
     parser.add_argument(
@@ -166,6 +170,12 @@ def open_boards(args, file_handler):
     tx = _open_board(args.tx_port, "TX", "BRD1_TX", args, file_handler)
     rx = _open_board(args.rx_port, "RX", "BRD2_RX", args, file_handler)
     return tx, rx
+
+
+def open_rx(args, file_handler):
+    """Open brd2 (RX) only, for the scripts that use the CMW as the source."""
+    log.info("brd2 (RX) %s", args.rx_port)
+    return _open_board(args.rx_port, "RX", "BRD2_RX", args, file_handler)
 
 
 def require_success(what, status):
@@ -304,10 +314,53 @@ class Radio:
         return values
 
 
+# Values the firmware loads at radio init (04_from_CSEM_to_CEVA.md, sections 3.1, 3.2;
+# the gain registers as read on brd2 after a firmware load). An HCI reset does NOT
+# write them again, so a killed script leaves its changes in the radio.
+INIT_REGS = (
+    ("lut_0_atten_1", 0x1BC, 0x28),
+    ("lut_1_atten_0", 0x1C0, 0x24),
+    ("lut_1_atten_1", 0x1C1, 0x18),
+    ("lut_1_atten_2", 0x1C2, 0x0C),
+    ("lut_3_atten_0", 0x1C4, 0x24),
+    ("lut_3_atten_1", 0x1C5, 0x18),
+    ("lut_3_atten_2", 0x1C6, 0x0C),
+    ("lut_4_atten_0", 0x1C8, 0x24),
+    ("lut_4_atten_1", 0x1C9, 0x18),
+    ("lut_4_atten_2", 0x1CA, 0x0C),
+    ("AGC_GAIN_LOCK", 0x1CC, 0x00),
+    ("AGC_LNA2_GAIN", 0x1CF, 0x00),
+    ("AGC_RF_ATT", 0x1D0, 0x03),
+    ("AGC_LNA_GAIN", 0x1D1, 0x03),
+    ("AGC_BQF1_GAIN", 0x1D2, 0x03),
+    ("AGC_BQF2_GAIN", 0x1D3, 0x03),
+)
+
+
+def check_init_state(radio):
+    """Raise if the LUT or the gain registers are not at their init values."""
+    wrong = []
+    for name, csem, expected in INIT_REGS:
+        value = radio.read(csem)
+        if value != expected:
+            wrong.append(f"{name} (0x{csem:03X}) = 0x{value:02X}, expected 0x{expected:02X}")
+    if wrong:
+        raise RuntimeError(
+            "radio registers are not at their init values (left by a killed run?): "
+            + "; ".join(wrong)
+            + ". Reload the firmware, or write the values back."
+        )
+    log.info("Radio register check: the 10 LUT entries and 6 gain registers are at their init values")
+
+
 def measure(radio, label, args):
-    """Wait for the radio to settle, read the RSSI, return the mean."""
+    """Wait for the radio to settle, read the RSSI, return the mean.
+
+    The samples of the last call are kept in measure.last_samples.
+    """
     time.sleep(args.settle)
     values = radio.rssi(args.samples, args.interval)
+    measure.last_samples = values
     mean = statistics.fmean(values)
     log.info(
         "  %-34s mean=%6.1f min=%3d max=%3d spread=%2d  samples: %s",
@@ -430,14 +483,15 @@ def run_lut_case(radio, case, args, restart):
 
 
 def stop_all(tx, rx):
-    """Best-effort cleanup, errors are logged and ignored."""
-    steps = (
-        ("brd1 end_test", tx.end_test),
+    """Best-effort cleanup, errors are logged and ignored. tx may be None (no brd1)."""
+    steps = [
         ("brd2 end_test", rx.end_test),
         ("brd2 infinite test off", lambda: rx.write_command_raw(CMD_INFINITE_TEST_OFF)),
-        ("brd1 reset", tx.reset),
         ("brd2 reset", rx.reset),
-    )
+    ]
+    if tx is not None:
+        steps.insert(0, ("brd1 end_test", tx.end_test))
+        steps.insert(3, ("brd1 reset", tx.reset))
     for name, func in steps:
         try:
             log.info("%s: %s", name, func())
