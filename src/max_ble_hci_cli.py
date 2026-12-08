@@ -600,6 +600,41 @@ def main():
         help="Disable logging outut of events from advertising reports",
     )
 
+    scan_parser.add_argument(
+        "--device_name",
+        "--device-name",
+        dest="device_name",
+        action="store_true",
+        help="""Show the device name (local name) from the advertising data
+        next to the address and RSSI.
+        Default: not shown""",
+    )
+
+    scan_parser.add_argument(
+        "--fbdn",
+        dest="fbdn",
+        type=str,
+        default=None,
+        metavar="STRING",
+        help="""Filter by device name. Only show devices whose name contains
+        STRING (case sensitive). The device name is shown as well.
+        Default: no filter""",
+    )
+
+    def _adv_local_name(report: AdvReport) -> str:
+        # AdvReport stores the advertising data reversed, restore the order
+        data = report.data[::-1] if report.data else []
+        idx = 0
+        while idx + 1 < len(data):
+            length = data[idx]
+            if length == 0:
+                break
+            if data[idx + 1] in (0x08, 0x09):
+                name = bytes(data[idx + 2 : idx + 1 + length])
+                return name.decode("utf-8", errors="replace")
+            idx += length + 1
+        return ""
+
     def _scan_func(args):
         def _scan_event_callback(packet: EventPacket):
             if (
@@ -612,7 +647,15 @@ def main():
 
             for report in reports:
                 if report.address in args.show_only or args.show_only == []:
-                    print(report.address, report.rssi)
+                    if args.fbdn is not None:
+                        name = _adv_local_name(report)
+                        # The prompt does not strip quotes, so do it here
+                        if args.fbdn.strip("\"'") in name:
+                            print(report.address, report.rssi, name, flush=True)
+                    elif args.device_name:
+                        print(report.address, report.rssi, _adv_local_name(report), flush=True)
+                    else:
+                        print(report.address, report.rssi, flush=True)
 
         enable = args.enable
         if not enable:
