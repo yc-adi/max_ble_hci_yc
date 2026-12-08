@@ -9,3 +9,5 @@ docs/build
 *_debug_tools/
 *.csv
 *.sal
+logs/
+
