@@ -390,16 +390,47 @@ class SerialUartTransport:
             # pylint: disable=consider-using-with
             try:
                 if self.port.in_waiting and self._port_lock.acquire(blocking=False):
-                    pkt_type = self.port.read(1)
-                    if pkt_type[0] == PacketType.ASYNC.value:
-                        read_data = self.port.read(4)
-                        data_len = read_data[2] | (read_data[3] << 8)
-                    else:
-                        read_data = self.port.read(2)
-                        data_len = read_data[1]
+                    # A read can time out and come back short even though
+                    # in_waiting reported data. Drop the partial packet
+                    # instead of letting the read thread die.
+                    try:
+                        pkt_type = self.port.read(1)
+                        if not pkt_type:
+                            self.logger.warning(
+                                "in_waiting reported data but read timed out."
+                            )
+                            continue
 
-                    read_data += self.port.read(data_len)
-                    self._port_lock.release()
+                        is_async = pkt_type[0] == PacketType.ASYNC.value
+                        hdr_len = 4 if is_async else 2
+                        read_data = self.port.read(hdr_len)
+                        if len(read_data) < hdr_len:
+                            self.logger.warning(
+                                "Incomplete HCI header dropped: %02X%s",
+                                pkt_type[0],
+                                read_data.hex(),
+                            )
+                            continue
+
+                        if is_async:
+                            data_len = read_data[2] | (read_data[3] << 8)
+                        else:
+                            data_len = read_data[1]
+
+                        payload = self.port.read(data_len)
+                        if len(payload) < data_len:
+                            self.logger.warning(
+                                "Incomplete HCI packet dropped: %02X%s%s",
+                                pkt_type[0],
+                                read_data.hex(),
+                                payload.hex(),
+                            )
+                            continue
+
+                        read_data += payload
+                    finally:
+                        self._port_lock.release()
+
                     self.logger.info(
                         "%s  %s<%02X%s",
                         datetime.datetime.now(),
