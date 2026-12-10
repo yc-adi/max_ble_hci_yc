@@ -401,6 +401,18 @@ class SerialUartTransport:
                             )
                             continue
 
+                        if pkt_type[0] not in (
+                            PacketType.ASYNC.value,
+                            PacketType.EVENT.value,
+                        ):
+                            self.logger.warning(
+                                "Unexpected packet type %02X. Stream out of sync, "
+                                "discarding input.",
+                                pkt_type[0],
+                            )
+                            self._discard_until_idle()
+                            continue
+
                         is_async = pkt_type[0] == PacketType.ASYNC.value
                         hdr_len = 4 if is_async else 2
                         read_data = self.port.read(hdr_len)
@@ -446,7 +458,18 @@ class SerialUartTransport:
                         ):
                             self.async_callback(AsyncPacket.from_bytes(read_data))
                         else:
-                            pkt = EventPacket.from_bytes(read_data)
+                            try:
+                                pkt = EventPacket.from_bytes(read_data)
+                            except (ValueError, IndexError) as err:
+                                self.logger.warning(
+                                    "Malformed event dropped (%s). Stream out of "
+                                    "sync, discarding input.",
+                                    err,
+                                )
+                                with self._port_lock:
+                                    self._discard_until_idle()
+                                continue
+
                             if pkt.evt_code in {
                                 EventCode.COMMAND_COMPLETE,
                                 EventCode.COMMAND_STATUS,
@@ -463,6 +486,27 @@ class SerialUartTransport:
 
                 self.logger.error("Device lost! Waiting for reconnection.")
                 self._recover_power_loss()
+
+    def _discard_until_idle(self, idle_time: float = 0.05, max_time: float = 2.0):
+        """Discard received bytes until the line goes quiet.
+
+        PRIVATE
+
+        Used to realign with packet boundaries when the port is opened
+        while the DUT is already sending (for example it was left scanning).
+        The caller must hold the port lock.
+
+        """
+        start = time.monotonic()
+        idle_since = start
+        while time.monotonic() - start < max_time:
+            if self.port.in_waiting:
+                self.port.reset_input_buffer()
+                idle_since = time.monotonic()
+            elif time.monotonic() - idle_since >= idle_time:
+                return
+            else:
+                time.sleep(0.005)
 
     def flush(self):
         """Flush serial port (in/out)"""

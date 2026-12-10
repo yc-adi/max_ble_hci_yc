@@ -127,6 +127,7 @@ EXIT_FUNC_MAGIC = 999
 DEFAULT_BAUD = 115200
 DEFAULT_ADV_INTERVAL = 0x60
 DEFAULT_SCAN_INTERVAL = 0x10
+NFMI_SCAN_INTERVAL = 0x4000
 DEFAULT_CONN_INTERVAL = 0x6  # 7.5 ms
 DEFAULT_SUP_TIMEOUT = 0x64  # 1 s
 DEFAULT_CE_LEN = 0x0F10
@@ -621,6 +622,19 @@ def main():
         Default: no filter""",
     )
 
+    scan_parser.add_argument(
+        "--nfmi",
+        dest="nfmi",
+        choices=("on", "off"),
+        default=None,
+        help="""NFMI sniffer scan. "on" starts a passive scan with the longest
+        scan window (0x4000 = 10.24 s, window = interval), so the receiver
+        is restarted only once per window. Advertising reports are not
+        printed unless --device_name or --fbdn is given.
+        "off" stops the scan (same as "scan stop").
+        Default: not used""",
+    )
+
     def _adv_local_name(report: AdvReport) -> str:
         # AdvReport stores the advertising data reversed, restore the order
         data = report.data[::-1] if report.data else []
@@ -661,7 +675,37 @@ def main():
         if not enable:
             enable = "1"
 
-        if enable in ("1", "en", "enable", "start"):
+        if args.nfmi == "on":
+            logger.info("Enabling NFMI scanning")
+
+            # Passive scan, window = interval = maximum, so there is no gap
+            # between scan windows for 10.24 s at a time
+            status = hci.set_scan_params(
+                scan_params=ScanParams(
+                    scan_type=0x0,
+                    scan_interval=NFMI_SCAN_INTERVAL,
+                    scan_window=NFMI_SCAN_INTERVAL,
+                )
+            )
+            if status != StatusCode.SUCCESS:
+                logger.error("Failed to set scan params!")
+                return
+
+            if args.device_name or args.fbdn is not None:
+                hci.set_event_callback(_scan_event_callback)
+            else:
+                hci.set_event_callback(None)
+
+            print(hci.enable_scanning(True))
+            hci.set_log_level(logging.ERROR)
+
+        elif args.nfmi == "off":
+            hci.set_log_level("INFO")
+            logger.info("Disabling NFMI scanning")
+            print(hci.enable_scanning(False))
+            hci.set_event_callback(None)
+
+        elif enable in ("1", "en", "enable", "start"):
             logger.info("Enabling scanning")
 
             status = hci.set_scan_params(
