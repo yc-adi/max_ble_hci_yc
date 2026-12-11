@@ -8,6 +8,9 @@ docs/build
 .venv/
 *_debug_tools/
 *.csv
+*.log
+*.txt
+*.pptx
 *.sal
 logs/
 

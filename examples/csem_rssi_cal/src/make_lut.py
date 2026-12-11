@@ -4,20 +4,29 @@ make_lut.py
 
 Make the default LUT from the boards that were calibrated with calibrate.py.
 
-Reads boards.csv, takes the row "all" (mean over the channels) of the latest passing
-run of each board, and averages each of the 10 factors over the boards. The default
-LUT value is the rounded mean. No board or instrument is needed.
+Reads the boards.csv of every calibration data folder named in the --src list file,
+takes the row "all" (mean over the channels) of the latest passing run of each board,
+and averages each of the 10 factors over the boards. The default LUT value is the
+rounded mean. No board or instrument is needed.
 
-Output, in --out-dir (default: data/ next to this file):
-    default_lut.json   the LUT, for verify.py, with the boards and the statistics
+The --src list file is a text file with one calibration data folder per line (the
+--out-dir of calibrate.py), for example:
+    /home/yc/ws/max_ble_hci_yc/examples/csem_rssi_cal/src/data_066
+    data_067
+Empty lines and lines that start with # are skipped. A folder that is not an absolute
+path is taken from the folder of the list file. If a board is in more than one
+folder, the folder that comes later in the list wins.
+
+Output, in the folder of the list file:
+    default_lut.json   the LUT, with the boards and the statistics
     default_lut.h      C snippet with the 10 values for the firmware
     default_lut.csv    one row per entry: value, mean, lowest, highest, boards
     console            the table, the error of the default LUT on each board, and
                        k0 per channel
 
 Examples:
-    python make_lut.py
-    python make_lut.py --sn "HUD_R1_REVC_#016,HUD_R1_REVC_#027"
+    python make_lut.py --src revc_boards.txt
+    python make_lut.py --src revc_boards.txt --sn "HUD_R1_REVC_#016,HUD_R1_REVC_#027"
 
 Exit code 0 if a LUT was written and every check passes, 1 otherwise.
 """
@@ -38,26 +47,59 @@ CSV_NAME = "boards.csv"
 def load_rows(path):
     """Rows of boards.csv as dicts."""
     if not path.exists():
-        sys.exit(f"{path} not found. Run calibrate.py first, or give --out-dir.")
+        sys.exit(f"{path} not found. Check the folder in the --src list file, or run calibrate.py first.")
     with open(path, newline="", encoding="utf-8") as src:
         return list(csv.DictReader(src))
+
+
+def load_folders(list_file):
+    """Calibration data folders named in the list file, in file order."""
+    if not list_file.is_file():
+        sys.exit(f"{list_file} not found. It is a text file with one calibration data folder per line.")
+    folders = []
+    with open(list_file, encoding="utf-8") as src:
+        for line in src:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            folder = Path(line).expanduser()
+            if not folder.is_absolute():
+                folder = list_file.parent / folder
+            if not folder.is_dir():
+                sys.exit(f"{folder} (from {list_file}) is not a folder")
+            if folder not in folders:
+                folders.append(folder)
+    if not folders:
+        sys.exit(f"{list_file} names no folder")
+    return folders
 
 
 def main():
     """MAIN"""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out-dir", type=Path, default=b.DEFAULT_OUT_DIR, help=f"Folder with boards.csv, also for the output. Default: {b.DEFAULT_OUT_DIR}")
-    parser.add_argument("--sn", default="", help="Serial numbers to use, comma separated. Default: every board in boards.csv")
+    parser.add_argument("--src", type=Path, required=True, help="Calibration data folder list file: a text file, each line is a calibration output folder (the --out-dir of calibrate.py) with its boards.csv. The output is written to the folder of this file")
+    parser.add_argument("--sn", default="", help="Serial numbers to use, comma separated. Default: every board in the folders")
     parser.add_argument("--include-failed", action="store_true", help="Also use runs that did not pass")
     limits = parser.add_argument_group("pass limits")
     limits.add_argument("--min-boards", type=int, default=2, help="Boards needed for a default LUT. Default: 2")
     limits.add_argument("--board-err-max", type=float, default=1.5, help="Largest accepted distance (LSB) between a default LUT value and the factor measured on any board. Default: 1.5")
     args = parser.parse_args()
 
-    rows = [r for r in load_rows(args.out_dir / CSV_NAME) if r["channel"] == "all"]
+    list_file = args.src.resolve()
+    out_dir = list_file.parent
+    folders = load_folders(list_file)
+    print(f"Calibration data folders from {list_file}:")
+    all_rows = []
+    for folder in folders:
+        folder_rows = load_rows(folder / CSV_NAME)
+        print(f"  {folder}: {len(set(r['sn'] for r in folder_rows))} board(s)")
+        for r in folder_rows:
+            r["folder"] = str(folder)
+        all_rows += folder_rows
+    rows = [r for r in all_rows if r["channel"] == "all"]
     wanted = [s.strip() for s in args.sn.split(",") if s.strip()]
     latest = {}
-    for r in rows:  # file order is time order, the last one wins
+    for r in rows:  # list order, then file order (time order); the last one wins
         if wanted and r["sn"] not in wanted:
             continue
         if r["result"] != "PASS" and not args.include_failed:
@@ -67,9 +109,11 @@ def main():
         latest[r["sn"]] = r
     for sn in wanted:
         if sn not in latest:
-            print(f"Warning: no usable run of {sn} in boards.csv")
+            print(f"Warning: no usable run of {sn} in the folders")
     if not latest:
-        sys.exit("No usable board in boards.csv")
+        failed = sorted(set(r["sn"] for r in rows if r["result"] != "PASS"))
+        hint = f" Runs that did not pass: {', '.join(failed)}. They are used with --include-failed." if failed and not args.include_failed else ""
+        sys.exit("No usable board in the folders." + hint)
     boards = sorted(latest)
     atten = {sn: [float(latest[sn][f"att_{e.name}"]) for e in ENTRIES] for sn in boards}
 
@@ -92,10 +136,9 @@ def main():
 
     # k0 per board and channel, from the per-channel rows of the same runs.
     k0 = {}
-    with open(args.out_dir / CSV_NAME, newline="", encoding="utf-8") as src:
-        for r in csv.DictReader(src):
-            if r["sn"] in latest and r["time"] == latest[r["sn"]]["time"] and r["channel"] != "all" and r["k0_lsb"]:
-                k0.setdefault(r["sn"], {})[int(r["channel"])] = (float(r["k0_lsb"]), float(r["abs_offset_db"]))
+    for r in all_rows:
+        if r["sn"] in latest and r["folder"] == latest[r["sn"]]["folder"] and r["time"] == latest[r["sn"]]["time"] and r["channel"] != "all" and r["k0_lsb"]:
+            k0.setdefault(r["sn"], {})[int(r["channel"])] = (float(r["k0_lsb"]), float(r["abs_offset_db"]))
     print("k0 (mean of rssi_reg - 2 * CMW level at maximum gain) and how far the driver's dBm reads above the level at the board:")
     for sn in boards:
         for ch, (k, off) in sorted(k0.get(sn, {}).items()):
@@ -108,11 +151,11 @@ def main():
     }
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    json_path = args.out_dir / "default_lut.json"
+    json_path = out_dir / "default_lut.json"
     with open(json_path, "w", encoding="utf-8") as out:
         json.dump({
             "made": now, "unit": "LSB, 0.5 dB per LSB", "boards": boards,
+            "src": str(list_file), "folders": {sn: latest[sn]["folder"] for sn in boards}, "runs": {sn: latest[sn]["time"] for sn in boards},
             "lut": dict(zip(b.ENTRY_NAMES, lut)),
             "mean": dict(zip(b.ENTRY_NAMES, [round(m, 3) for m in mean])),
             "lowest": dict(zip(b.ENTRY_NAMES, low)), "highest": dict(zip(b.ENTRY_NAMES, high)),
@@ -120,13 +163,13 @@ def main():
             "k0_lsb": {sn: {str(ch): k for ch, (k, _) in sorted(v.items())} for sn, v in k0.items()},
             "largest_board_error_lsb": round(worst, 3), "checks": checks,
         }, out, indent=1)
-    csv_path = args.out_dir / "default_lut.csv"
+    csv_path = out_dir / "default_lut.csv"
     with open(csv_path, "w", newline="", encoding="utf-8") as out:
         writer = csv.writer(out)
         writer.writerow(["lut_entry", "csem_addr", "setting", "lut_value", "lut_hex", "mean", "lowest", "highest", "nominal", "boards"])
         for e, m, lo, hi, v in zip(ENTRIES, mean, low, high, lut):
             writer.writerow([e.name, f"0x{e.lut_reg:03X}", e.label, v, f"0x{v:02X}", f"{m:.3f}", f"{lo:.3f}", f"{hi:.3f}", e.nominal, len(boards)])
-    h_path = args.out_dir / "default_lut.h"
+    h_path = out_dir / "default_lut.h"
     with open(h_path, "w", encoding="utf-8") as out:
         out.write(
             "/* RSSI attenuation LUT (DIG_RX_TOP AGC_ATTEN_LUT_0, _1, _3, _4), 0.5 dB units.\n"
@@ -148,6 +191,7 @@ def main():
         )
     for path in (json_path, csv_path, h_path):
         print(f"Written: {path}")
+    print("For verify.py: --lut " + ",".join(str(v) for v in lut))
     for name, ok in checks.items():
         print(f"Result {name}: {'PASS' if ok else 'FAIL'}")
     sys.exit(0 if all(checks.values()) else 1)

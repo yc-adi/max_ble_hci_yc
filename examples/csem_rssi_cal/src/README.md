@@ -9,7 +9,7 @@ R&S CMW270 used as a CW generator.
 | Script | Needs | Does |
 |---|---|---|
 | `calibrate.py` | board, CMW | Measures the 10 factors of one board on 3 channels. Adds the board to `boards.csv` |
-| `make_lut.py` | `boards.csv` only | Averages the boards and writes the default LUT (JSON, C snippet, CSV) |
+| `make_lut.py` | a list of calibration data folders | Averages the boards and writes the default LUT (JSON, C snippet, CSV) |
 | `verify.py` | board, CMW | Checks a LUT on one board with the AGC free. Adds the result to `verify.csv` |
 | `cmw.py`, `board.py` | | Modules used by the scripts: CMW control, board and radio access |
 
@@ -56,12 +56,25 @@ Useful options: `--port` (serial port), `--cmw-host`, `--channels 0,19,39`,
 After two or more boards:
 
 ```bash
-$PY make_lut.py
+$PY make_lut.py --src revc_boards.txt
 ```
 
-It uses the latest passing run of every board in `boards.csv`. `--sn` selects boards.
+`--src` is the calibration data folder list file: a text file with one calibration
+output folder per line (the `--out-dir` of `calibrate.py`), for example:
 
-Take the table in `data/default_lut.h` into the firmware as the new default. The
+```
+# rev C boards
+/home/yc/ws/max_ble_hci_yc/examples/csem_rssi_cal/src/data
+data_066
+```
+
+- Empty lines and lines that start with `#` are skipped.
+- A folder that is not an absolute path is taken from the folder of the list file.
+- The latest passing run of every board in these folders is used. If a board is in
+  more than one folder, the folder later in the list wins. `--sn` selects boards.
+- The three output files are written to the folder of the list file.
+
+Take the table in `default_lut.h` into the firmware as the new default. The
 driver (`rf_icytrxdm.c`) does not write these 10 registers today; they keep their
 reset values. The file shows the loop with `rf_icydm_reg_wr()` to add to the radio
 init.
@@ -71,11 +84,11 @@ init.
 One run per board, about 12 minutes (6 minutes when the firmware already has the LUT):
 
 ```bash
-$PY verify.py --sn "HUD_R1_REVC_#031" --path-loss 7.9
+$PY verify.py --sn HUD_R1_REVC_031 --path-loss 7.9 --lut 36,38,26,13,35,23,11,35,23,12
 ```
 
-It takes the LUT from `data/default_lut.json`. Another LUT can be given with
-`--lut-file` or `--lut 35,38,26,13,35,23,11,35,23,12`.
+`--lut` is the LUT under test, 10 values in the order of section 5. `make_lut.py`
+prints the line to copy.
 
 - Firmware still has the old default: the script sweeps with the LUT as found, writes
   the LUT under test to the radio registers, and sweeps again.
@@ -83,7 +96,10 @@ It takes the LUT from `data/default_lut.json`. Another LUT can be given with
 
 ## 4. Output files
 
-All in `--out-dir`, default `data/` in this folder.
+The files of `calibrate.py` and `verify.py` are in their `--out-dir`, default `data/`
+in this folder. The files of `make_lut.py` are in the folder of its `--src` list file.
+In folder and file names, `<sn>` is the serial number with `#` and other special
+characters replaced (`HUD_R1_REVC_#066` gives `HUD_R1_REVC_066`).
 
 | File | Written by | Content |
 |---|---|---|

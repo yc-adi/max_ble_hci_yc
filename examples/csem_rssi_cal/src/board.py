@@ -148,8 +148,11 @@ def check_common_options(args):
 
 
 def safe_name(text):
-    """A serial number as a folder or file name."""
-    return "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in text)
+    """A serial number as a folder or file name: HUD_R1_REVC_#066 gives HUD_R1_REVC_066."""
+    name = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in text)
+    while "__" in name:
+        name = name.replace("__", "_")
+    return name
 
 
 def setup_logging(path):

@@ -31,17 +31,14 @@ Output, in --out-dir (default: data/ next to this file):
     verify.csv                                one row per channel and run
 
 Examples:
-    python verify.py --sn "HUD_R1_REVC_#027" --path-loss 7.9
-    python verify.py --sn "HUD_R1_REVC_#027" --path-loss 7.9 --lut 35,38,26,13,35,23,11,35,23,12
+    python verify.py --sn HUD_R1_REVC_027 --path-loss 7.9 --lut 36,38,26,13,35,23,11,35,23,12
 
 Exit code 0 if every check passes, 1 otherwise.
 """
 import argparse
-import json
 import math
 import statistics
 import sys
-from pathlib import Path
 
 import board as b
 from board import ENTRIES, log
@@ -154,8 +151,7 @@ def main():
     b.add_common_options(parser)
     parser.add_argument("--cmw-host", default=DEFAULT_HOST, help=f"CMW IP address. Default: {DEFAULT_HOST}")
     parser.add_argument("--cmw-port", type=int, default=DEFAULT_PORT, help=f"CMW SCPI socket port. Default: {DEFAULT_PORT}")
-    parser.add_argument("--lut-file", type=Path, default=None, help="LUT under test, a default_lut.json of make_lut.py. Default: default_lut.json in --out-dir")
-    parser.add_argument("--lut", type=b.int_list, default=None, help="LUT under test as 10 values, in the order " + ", ".join(b.ENTRY_NAMES) + ". Overrides --lut-file")
+    parser.add_argument("--lut", type=b.int_list, required=True, help="LUT under test as 10 values, comma separated, in the order " + ", ".join(b.ENTRY_NAMES) + ". make_lut.py prints this line")
     parser.add_argument("--start", type=float, default=-90.0, help="First CMW level in dBm. Default: -90")
     parser.add_argument("--stop", type=float, default=-20.0, help="Last CMW level in dBm. Default: -20")
     parser.add_argument("--step", type=float, default=1.0, help="Level step in dB. Default: 1")
@@ -170,15 +166,7 @@ def main():
     b.check_common_options(args)
     if args.start > args.stop or args.step <= 0 or args.stop > args.max_level:
         sys.exit(f"need --start <= --stop, --step > 0 and --stop at most --max-level ({args.max_level:.0f} dBm)")
-    if args.lut is not None:
-        lut, source = args.lut, "command line"
-    else:
-        lut_file = args.lut_file or args.out_dir / "default_lut.json"
-        if not lut_file.exists():
-            sys.exit(f"{lut_file} not found. Run make_lut.py first, or give --lut or --lut-file.")
-        with open(lut_file, encoding="utf-8") as src:
-            data = json.load(src)["lut"]
-        lut, source = [data[name] for name in b.ENTRY_NAMES], lut_file.name
+    lut, source = args.lut, "command line"
     if len(lut) != len(ENTRIES) or any(not 0 <= v <= b.LUT_MAX for v in lut):
         sys.exit(f"the LUT needs {len(ENTRIES)} values of 0 to {b.LUT_MAX}")
     levels = []
